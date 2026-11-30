@@ -335,6 +335,7 @@ class ChangeOperation(StrEnum):
     INSERT = "insert"
     UPDATE = "update"
     DELETE = "delete"
+    UNCHANGED = "unchanged"
 
 
 class ChangeClassification(StrEnum):
