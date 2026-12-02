@@ -439,6 +439,11 @@ class ClassifiedChanges:
         metadata={"doc": ("Permitted update changes.")},
     )
 
+    unchanged_objects: list[ClassifiedChange] = field(
+        default_factory=list,
+        metadata={"doc": ("Unchanged (and thus permitted) objects.")},
+    )
+
     deleted_objects: list[ClassifiedChange] = field(
         default_factory=list,
         metadata={"doc": ("Permitted delete changes.")},
