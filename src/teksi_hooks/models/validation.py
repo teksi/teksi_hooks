@@ -346,6 +346,7 @@ class ChangeClassification(StrEnum):
     CREATED_OBJECT = "created_object"
     ALTERED_OBJECT = "altered_object"
     DELETED_OBJECT = "deleted_object"
+    UNCHANGED_OBJECT = "unchanged_object"
     UNPERMITTED_CHANGE = "unpermitted_change"
 
 
@@ -472,7 +473,7 @@ class ClassifiedChanges:
         self,
     ) -> tuple[ClassifiedChange, ...]:
         """
-        Return all classified changes in review order.
+        Return all classified changes in review order, skipping unchanged objects.
         """
 
         return (
@@ -510,6 +511,11 @@ class ClassifiedChanges:
             )
             return
 
+        if classification == ChangeClassification.UNCHANGED_OBJECT:
+            self.unchanged_objects.append(
+                classified_change,
+            )
+            return
         if classification == ChangeClassification.UNPERMITTED_CHANGE:
             self.unpermitted_changes.append(
                 classified_change,

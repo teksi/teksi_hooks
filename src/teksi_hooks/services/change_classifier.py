@@ -133,7 +133,7 @@ class ChangeClassifier:
             return ClassifiedChange(
                 change=change,
                 metadata=ChangeClassificationMetadata(
-                    classification=(ChangeClassification.UNCHANGED),
+                    classification=(ChangeClassification.UNCHANGED_OBJECT),
                     permitted=True,
                     severity=None,
                     permission_findings=(),
@@ -345,7 +345,7 @@ class ChangeClassifier:
             return ChangeClassification.DELETED_OBJECT
 
         if operation == ChangeOperation.UNCHANGED:
-            return ChangeClassification.UNCHANGED
+            return ChangeClassification.UNCHANGED_OBJECT
 
         return ChangeClassification.UNPERMITTED_CHANGE
 
