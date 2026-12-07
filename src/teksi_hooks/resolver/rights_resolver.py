@@ -118,6 +118,7 @@ class RightsResolver:
             id=class_definition.id,
             crud_rules=self._resolve_crud_rules(
                 class_definition=class_definition,
+                definition=definition,
                 defaults=definition.defaults.crud_rules,
             ),
             attributes=attributes,
@@ -144,29 +145,63 @@ class RightsResolver:
         self,
         *,
         class_definition: ClassDefinition,
+        definition: RightsDefinition,
         defaults: CrudRules,
+        visited: tuple[str, ...] = (),
     ) -> ResolvedCrudRules:
         """
         Resolve effective CRUD rules for one class.
+
+        Explicitly configured rules take precedence. A class configuring no
+        rules of a kind inherits the resolved rules of its superclass and
+        falls back to the configured defaults when no superclass rules exist.
         """
 
-        create_rules = self._rules_or_default(
+        if class_definition.id in visited:
+            raise ValueError(
+                f"Cyclic 'extends' chain involving class {class_definition.id!r}."
+            )
+
+        next_visited = visited + (class_definition.id,)
+
+        superclass_rules: ResolvedCrudRules | None = None
+
+        if class_definition.superclass_id:
+            superclass = definition.classes.get(
+                class_definition.superclass_id,
+            )
+
+            if superclass is None:
+                raise ValueError(
+                    f"Unknown superclass {class_definition.superclass_id!r} "
+                    f"for class {class_definition.id!r}."
+                )
+
+            superclass_rules = self._resolve_crud_rules(
+                class_definition=superclass,
+                definition=definition,
+                defaults=defaults,
+                visited=next_visited,
+            )
+
+        create_rules = self._rules_or_inherited_default(
             class_definition.crud_rules.create_rules,
+            superclass_rules.create_rules if superclass_rules else None,
             defaults.create_rules,
         )
-
-        read_rules = self._rules_or_default(
+        read_rules = self._rules_or_inherited_default(
             class_definition.crud_rules.read_rules,
+            superclass_rules.read_rules if superclass_rules else None,
             defaults.read_rules,
         )
-
-        update_rules = self._rules_or_default(
+        update_rules = self._rules_or_inherited_default(
             class_definition.crud_rules.update_rules,
+            superclass_rules.update_rules if superclass_rules else None,
             defaults.update_rules,
         )
-
-        delete_rules = self._rules_or_default(
+        delete_rules = self._rules_or_inherited_default(
             class_definition.crud_rules.delete_rules,
+            superclass_rules.delete_rules if superclass_rules else None,
             defaults.delete_rules,
         )
 
@@ -178,23 +213,29 @@ class RightsResolver:
         }
 
         return ResolvedCrudRules(
-            create_rules=self._expand_inherit_rules(
-                create_rules,
-                rule_sets,
-            ),
-            read_rules=self._expand_inherit_rules(
-                read_rules,
-                rule_sets,
-            ),
-            update_rules=self._expand_inherit_rules(
-                update_rules,
-                rule_sets,
-            ),
-            delete_rules=self._expand_inherit_rules(
-                delete_rules,
-                rule_sets,
-            ),
+            create_rules=self._expand_inherit_rules(create_rules, rule_sets),
+            read_rules=self._expand_inherit_rules(read_rules, rule_sets),
+            update_rules=self._expand_inherit_rules(update_rules, rule_sets),
+            delete_rules=self._expand_inherit_rules(delete_rules, rule_sets),
         )
+
+    def _rules_or_inherited_default(
+        self,
+        rules: list[Rule],
+        inherited_rules: tuple[Rule, ...] | None,
+        default_rules: list[Rule],
+    ) -> tuple[Rule, ...]:
+        """
+        Return own rules, inherited superclass rules, or configured defaults.
+        """
+
+        if rules:
+            return tuple(rules)
+
+        if inherited_rules:
+            return inherited_rules
+
+        return tuple(default_rules)
 
     def _rules_or_default(
         self,
@@ -472,47 +513,41 @@ class RightsResolver:
     def resolve_subclass_rights(
         self,
         definition: RightsDefinition,
-    ) -> Mapping[
-        str,
-        tuple[
-            str,
-            ...,
-        ],
-    ]:
+    ) -> Mapping[str, tuple[str, ...]]:
         """
         Resolve subclass-based rights inheritance.
 
-        Return parent class identifiers mapped to child classes whose rights
-        should be considered during authorization evaluation.
+        A class marked with `rights_from_subclass` draws rights from its
+        direct subclasses during authorization evaluation. Return parent
+        class identifiers mapped to their contributing subclasses.
         """
 
-        subclasses: dict[
-            str,
-            list[str,],
-        ] = {}
+        subclasses: dict[str, list[str]] = {}
 
-        for child in definition.classes.values():
-            if not child.superclass_id:
+        for class_definition in definition.classes.values():
+            superclass_id = class_definition.superclass_id
+
+            if not superclass_id:
                 continue
 
-            if not child.rights_from_subclass:
+            superclass = definition.classes.get(superclass_id)
+
+            if superclass is None:
+                continue
+
+            if not superclass.rights_from_subclass:
                 continue
 
             subclasses.setdefault(
-                child.superclass_id,
+                superclass_id,
                 [],
             ).append(
-                child.id,
+                class_definition.id,
             )
 
         return {
-            parent_class: tuple(
-                child_classes,
-            )
-            for (
-                parent_class,
-                child_classes,
-            ) in subclasses.items()
+            parent_class: tuple(child_classes)
+            for parent_class, child_classes in subclasses.items()
         }
 
     def resolve_derived_rights_config(

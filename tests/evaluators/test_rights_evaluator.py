@@ -469,26 +469,24 @@ def test_rights_evaluator_returns_false_without_subclass_mapping(
     resolved_providers,
     relation_lookup,
 ) -> None:
-    evaluator = _make_evaluator(
+    resolved_without_subclass_rights = replace(
         resolved_rights,
+        subclass_rights={},
+    )
+
+    evaluator = _make_evaluator(
+        resolved_without_subclass_rights,
         resolved_providers,
         relation_lookup,
     )
 
-    context = RightsEvaluationContext(
-        dataowner_oid=Standardoid(
-            "ch000000awgde001",
-        ),
-        provider_oid=Standardoid(
-            "ch000000geping01",
-        ),
-        operation=ChangeOperation.UPDATE,
+    context = _context(
         old_values={
             "fk_provider": "ch000000geping01",
         },
     )
 
-    assert not evaluator._can_update_via_subclass_rights(
+    assert not evaluator.can_update(
         "maintenance_event",
         context,
     )

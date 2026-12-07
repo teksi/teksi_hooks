@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -132,13 +132,14 @@ class RightsEvaluator:
         """
         Check whether the provider may create an object of the class.
         """
-        if self._has_all_privileges(
-            context,
-        ):
+        if self._has_all_privileges(context):
             return True
-        return self._can_apply_any_rule(
-            self.rights.create_rules(class_id),
+
+        return self._can_apply_recursively(
+            class_id,
             context,
+            rules_getter=self.rights.create_rules,
+            visited=(),
         )
 
     def can_update(
@@ -149,13 +150,13 @@ class RightsEvaluator:
         """
         Check whether the provider may update an object of the class.
         """
-        if self._has_all_privileges(
-            context,
-        ):
+        if self._has_all_privileges(context):
             return True
-        return self._can_update(
+
+        return self._can_apply_recursively(
             class_id,
             context,
+            rules_getter=self.rights.update_rules,
             visited=(),
         )
 
@@ -167,13 +168,141 @@ class RightsEvaluator:
         """
         Check whether the provider may delete an object of the class.
         """
-        if self._has_all_privileges(
+        if self._has_all_privileges(context):
+            return True
+
+        return self._can_apply_recursively(
+            class_id,
+            context,
+            rules_getter=self.rights.delete_rules,
+            visited=(),
+        )
+
+    def _can_apply_recursively(
+        self,
+        class_id: str,
+        context: RightsEvaluationContext,
+        rules_getter: Callable[[str], tuple[Rule, ...]],
+        visited: tuple[str, ...],
+    ) -> bool:
+        """
+        Recursive right evaluation for one operation kind.
+
+        Evaluation order:
+
+        1. Direct class rules.
+        2. Derived rights.
+        3. Subclass rights.
+
+        `visited` prevents infinite loops in cyclic configurations.
+        """
+
+        if class_id in visited:
+            return False
+
+        next_visited = visited + (class_id,)
+
+        if self._can_apply_any_rule(
+            rules_getter(class_id),
             context,
         ):
             return True
-        return self._can_apply_any_rule(
-            self.rights.delete_rules(class_id),
+
+        if self._can_via_derived_rights(
+            class_id,
             context,
+            rules_getter=rules_getter,
+            visited=next_visited,
+        ):
+            return True
+
+        return self._can_via_subclass_rights(
+            class_id,
+            context,
+            rules_getter=rules_getter,
+            visited=next_visited,
+        )
+
+    def _can_via_derived_rights(
+        self,
+        class_id: str,
+        context: RightsEvaluationContext,
+        rules_getter: Callable[[str], tuple[Rule, ...]],
+        visited: tuple[str, ...],
+    ) -> bool:
+        """
+        Check whether rights may be inherited from related objects.
+        """
+
+        derived = self._resolve_derived_rights(
+            class_id,
+            context,
+        )
+
+        for related_object in derived.remote_objects:
+            current = self.relation_lookup.current_object(
+                related_object,
+            )
+
+            if current is None:
+                continue
+
+            related_values = {}
+
+            for key, value in current.identity.attributes.items():
+                related_values[key] = value
+
+            for key, value in current.values.items():
+                related_values[key] = value
+
+            related_context = RightsEvaluationContext(
+                dataowner_oid=context.dataowner_oid,
+                provider_oid=context.provider_oid,
+                operation=context.operation,
+                old_values=related_values,
+                new_values={},
+                context_values=context.context_values,
+            )
+
+            if self._can_apply_recursively(
+                related_object.class_id,
+                related_context,
+                rules_getter=rules_getter,
+                visited=visited,
+            ):
+                return True
+
+        return False
+
+    def _can_via_subclass_rights(
+        self,
+        class_id: str,
+        context: RightsEvaluationContext,
+        rules_getter: Callable[[str], tuple[Rule, ...]],
+        visited: tuple[str, ...] = (),
+    ) -> bool:
+        """
+        Check whether rights may be inherited from subclasses.
+
+        A parent class may opt into subclass-based rights evaluation via
+        `rights_from_subclass`.
+        """
+
+        subclasses = self.subclass_rights.try_subclasses(
+            class_id,
+        )
+
+        if not subclasses:
+            return False
+
+        return any(
+            self._can_apply_recursively(
+                subclass_id,
+                context,
+                rules_getter=rules_getter,
+                visited=visited,
+            )
+            for subclass_id in subclasses
         )
 
     def can_apply_rule(
