@@ -589,14 +589,19 @@ class RightsEvaluator:
         if not definitions:
             return CanonicalDerivedRights()
 
+        # For UPDATE/DELETE, resolve relationships against existing values.
+        # For INSERT, use the submitted values. Do not let an updated foreign
+        # key authorize the update through its new target.
+        local_values = (
+            context.new_values
+            if context.operation == ChangeOperation.INSERT
+            else context.old_values
+        )
         local_object = CanonicalObjectIdentity(
             class_id=class_id,
             attributes={
                 key: value
-                for key, value in {
-                    **context.old_values,
-                    **context.new_values,
-                }.items()
+                for key, value in local_values.items()
                 if value is not None
             },
         )

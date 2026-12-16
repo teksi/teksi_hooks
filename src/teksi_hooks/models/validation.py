@@ -6,10 +6,9 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from geoalchemy2.elements import WKBElement
-
 from ..exceptions import Finding, Severity
 from .canonical_object import CanonicalObjectIdentity
+from .conditions import values_equal
 from .privilege import PrivilegeId
 from .rulesets import StateTransitionRule
 
@@ -186,14 +185,9 @@ class Change:
                 new_value=self.new_values.get(attribute_name),
             )
             for attribute_name in attribute_names
-            if self._values_differ(
-                attribute_name=attribute_name,
-                old_value=self.old_values.get(
-                    attribute_name,
-                ),
-                new_value=self.new_values.get(
-                    attribute_name,
-                ),
+            if not values_equal(
+                self.old_values.get(attribute_name),
+                self.new_values.get(attribute_name),
             )
         )
 
@@ -275,55 +269,6 @@ class Change:
             iter(
                 self.identity.attributes,
             )
-        )
-
-    @classmethod
-    def _values_differ(
-        cls,
-        *,
-        attribute_name: str,
-        old_value,
-        new_value,
-    ) -> bool:
-        """
-        Return whether two attribute values differ.
-
-        Geometry-to-geometry comparison is temporarily skipped for the POC.
-        Geometry creation and removal remain changes because those comparisons
-        have exactly one null value.
-        """
-        del attribute_name
-
-        if old_value is new_value:
-            return False
-
-        if old_value is None or new_value is None:
-            return True
-
-        if isinstance(
-            old_value,
-            WKBElement,
-        ) and isinstance(
-            new_value,
-            WKBElement,
-        ):
-            # TODO: Replace this bypass with geometry harmonization before
-            # constructing Change instances.
-            return False
-
-        comparison = old_value != new_value
-
-        if isinstance(
-            comparison,
-            bool,
-        ):
-            return comparison
-
-        raise TypeError(
-            "Attribute comparison returned a non-boolean result. "
-            f"Old value type: {type(old_value)!r}; "
-            f"new value type: {type(new_value)!r}; "
-            f"comparison type: {type(comparison)!r}."
         )
 
 
