@@ -13,10 +13,8 @@ from ..capabilities.rights import (
     RightsCapability,
     SubclassRightsCapability,
 )
-from ..models.canonical_object import CanonicalObjectIdentity
 from ..models.oid import Oid
 from ..models.privilege import ALL_PRIVILEGES, PrivilegeId
-from ..models.rights import CanonicalDerivedRights
 from ..models.rulesets import (
     OwnershipRule,
     PrivilegeRule,
@@ -474,4 +472,3 @@ class RightsEvaluator:
             context.dataowner_oid,
             ALL_PRIVILEGES,
         )
-

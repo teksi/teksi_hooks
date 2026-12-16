@@ -164,7 +164,6 @@ class ChangeBuilder:
                 new_values=new_values,
             )
 
-
         candidate = Change(
             identity=identity,
             operation=ChangeOperation.UPDATE,

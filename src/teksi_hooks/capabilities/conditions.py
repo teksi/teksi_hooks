@@ -10,8 +10,8 @@ from ..models.conditions import (
     Condition,
     LocalCondition,
     RemoteCondition,
+    values_equal,
 )
-from ..models.conditions import values_equal
 
 
 @dataclass(slots=True, frozen=True)

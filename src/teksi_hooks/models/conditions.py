@@ -52,6 +52,7 @@ def values_equal(
 
     return left == right
 
+
 def comparable_number(
     value: Any,
 ) -> Decimal | None:
@@ -95,6 +96,7 @@ def comparable_number(
         )
 
     return None
+
 
 def comparable_timestamp(
     value: Any,

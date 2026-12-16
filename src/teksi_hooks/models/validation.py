@@ -6,13 +6,11 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from geoalchemy2.elements import WKBElement
-
 from ..exceptions import Finding, Severity
 from .canonical_object import CanonicalObjectIdentity
+from .conditions import values_equal
 from .privilege import PrivilegeId
 from .rulesets import StateTransitionRule
-from .conditions import values_equal
 
 
 @dataclass(slots=True, frozen=True)
