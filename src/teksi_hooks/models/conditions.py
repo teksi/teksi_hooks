@@ -1,4 +1,132 @@
 from dataclasses import dataclass, field
+from datetime import date, datetime, time
+from decimal import Decimal
+from math import isfinite
+from typing import Any
+
+
+def values_equal(
+    left: Any,
+    right: Any,
+) -> bool:
+    """
+    Compare one current (live) value against one incoming (quarantine)
+    value under canonical equivalence rules.
+
+    Symmetric: values_equal(a, b) == values_equal(b, a).
+    """
+
+    if left is None or right is None:
+        return left is None and right is None
+
+    if type(left) is type(right):
+        return left == right
+
+    left_number = comparable_number(
+        left,
+    )
+
+    if left_number is not None:
+        right_number = comparable_number(
+            right,
+        )
+
+        return right_number is not None and left_number == right_number
+
+    left_timestamp = comparable_timestamp(
+        left,
+    )
+
+    if left_timestamp is not None:
+        right_timestamp = comparable_timestamp(
+            right,
+        )
+
+        if right_timestamp is None:
+            return False
+
+        if (left_timestamp.tzinfo is None) != (right_timestamp.tzinfo is None):
+            return False
+
+        return left_timestamp == right_timestamp
+
+    return left == right
+
+def comparable_number(
+    value: Any,
+) -> Decimal | None:
+    """
+    Return the value as Decimal when it belongs to the numeric family.
+
+    Booleans are excluded: bool is an int subclass but semantically a
+    distinct domain. Non-finite floats have no exact Decimal
+    representation and are treated as outside the family.
+    """
+
+    if isinstance(
+        value,
+        bool,
+    ):
+        return None
+
+    if isinstance(
+        value,
+        Decimal,
+    ):
+        return value
+
+    if isinstance(
+        value,
+        int,
+    ):
+        return Decimal(
+            value,
+        )
+
+    if isinstance(
+        value,
+        float,
+    ):
+        if not isfinite(value):
+            return None
+
+        return Decimal(
+            repr(value),
+        )
+
+    return None
+
+def comparable_timestamp(
+    value: Any,
+) -> datetime | None:
+    """
+    Return the value as datetime when it belongs to the temporal family.
+
+    A bare date is promoted to midnight of that day.
+    """
+
+    if isinstance(
+        value,
+        datetime,
+    ):
+        return value
+
+    if isinstance(
+        value,
+        date,
+    ):
+        return datetime.combine(
+            value,
+            time.min,
+        )
+
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            return None
+
+    return None
 
 
 class Condition:

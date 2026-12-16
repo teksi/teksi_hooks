@@ -164,50 +164,22 @@ class ChangeBuilder:
                 new_values=new_values,
             )
 
-        if self._changed_attributes(
+
+        candidate = Change(
+            identity=identity,
+            operation=ChangeOperation.UPDATE,
             old_values=old_values,
             new_values=new_values,
-        ):
-            return Change(
-                identity=identity,
-                operation=ChangeOperation.UPDATE,
-                old_values=old_values,
-                new_values=new_values,
-            )
+        )
+
+        if candidate.changed_attributes:
+            return candidate
 
         return Change(
             identity=identity,
             operation=ChangeOperation.UNCHANGED,
             old_values=old_values,
             new_values=new_values,
-        )
-
-    def _changed_attributes(
-        self,
-        *,
-        old_values: dict[
-            str,
-            Any,
-        ],
-        new_values: dict[
-            str,
-            Any,
-        ],
-    ) -> tuple[str, ...]:
-        """
-        Return attributes whose current and requested values differ.
-
-        Equivalence uses canonical value comparison, so decimal/numeric and
-        date/datetime representation differences classify as unchanged.
-        """
-
-        return tuple(
-            attribute_id
-            for attribute_id, new_value in new_values.items()
-            if not self.conditions_capability.values_equal(
-                old_values.get(attribute_id),
-                new_value,
-            )
         )
 
     def _validate_effect_identities(
