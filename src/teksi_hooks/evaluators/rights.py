@@ -13,8 +13,10 @@ from ..capabilities.rights import (
     RightsCapability,
     SubclassRightsCapability,
 )
+from ..models.canonical_object import CanonicalObjectIdentity
 from ..models.oid import Oid
 from ..models.privilege import ALL_PRIVILEGES, PrivilegeId
+from ..models.rights import CanonicalDerivedRights
 from ..models.rulesets import (
     OwnershipRule,
     PrivilegeRule,
@@ -228,67 +230,47 @@ class RightsEvaluator:
         rules_getter: Callable[[str], tuple[Rule, ...]],
         visited: tuple[str, ...],
     ) -> bool:
-        """Grant access when ANY configured derived-rights path grants it.
-
-        Each relation is evaluated independently. A missing related object or
-        a denied relation does not prevent another relation from granting
-        access. This supports reverse joins such as reach_point.obj_id to
-        reach.fk_reach_point_from OR reach.fk_reach_point_to.
         """
-        definitions = self.derived_rights.try_derived_rights(class_id)
-        if not definitions:
-            return False
+        Check whether rights may be inherited from related objects.
+        """
 
-        # For mutations, resolve the relationship against the existing state.
-        # A submitted FK change must not grant rights via its new target.
-        local_values = (
-            context.new_values
-            if context.operation == ChangeOperation.INSERT
-            else context.old_values
+        derived = self._resolve_derived_rights(
+            class_id,
+            context,
         )
 
-        for relation in definitions:
-            local_value = local_values.get(relation.local_attribute)
-            if local_value is None:
-                continue
-
-            related_identities = self.relation_lookup.canonical_objects(
-                local_class_id=class_id,
-                related_class_id=relation.class_id,
-                local_attribute=relation.local_attribute,
-                related_attribute=relation.remote_attribute,
-                value=local_value,
+        for related_object in derived.remote_objects:
+            current = self.relation_lookup.current_object(
+                related_object,
             )
 
-            for related_identity in related_identities:
-                current = self.relation_lookup.current_object(related_identity)
-                if current is None:
-                    continue
+            if current is None:
+                continue
 
-                related_values = {
-                    **current.values,
-                    **current.identity.attributes,
-                }
-                related_context = RightsEvaluationContext(
-                    dataowner_oid=context.dataowner_oid,
-                    provider_oid=context.provider_oid,
-                    operation=context.operation,
-                    old_values=related_values,
-                    new_values=(
-                        related_values
-                        if context.operation == ChangeOperation.INSERT
-                        else {}
-                    ),
-                    context_values=context.context_values,
-                )
+            related_values = {}
 
-                if self._can_apply_recursively(
-                    related_identity.class_id,
-                    related_context,
-                    rules_getter=rules_getter,
-                    visited=visited,
-                ):
-                    return True
+            for key, value in current.identity.attributes.items():
+                related_values[key] = value
+
+            for key, value in current.values.items():
+                related_values[key] = value
+
+            related_context = RightsEvaluationContext(
+                dataowner_oid=context.dataowner_oid,
+                provider_oid=context.provider_oid,
+                operation=context.operation,
+                old_values=related_values,
+                new_values={},
+                context_values=context.context_values,
+            )
+
+            if self._can_apply_recursively(
+                related_object.class_id,
+                related_context,
+                rules_getter=rules_getter,
+                visited=visited,
+            ):
+                return True
 
         return False
 
@@ -421,6 +403,128 @@ class RightsEvaluator:
             for rule in rules
         )
 
+    def _can_update(
+        self,
+        class_id: str,
+        context: RightsEvaluationContext,
+        visited: tuple[str, ...],
+    ) -> bool:
+        """
+        Recursive update-right evaluation.
+
+        Evaluation order:
+
+        1. Direct class update rules.
+        2. Derived rights.
+        3. Subclass rights.
+
+        `visited` prevents infinite loops in cyclic configurations.
+        """
+
+        if class_id in visited:
+            return False
+
+        next_visited = visited + (class_id,)
+
+        if self._can_apply_any_rule(
+            self.rights.update_rules(
+                class_id,
+            ),
+            context,
+        ):
+            return True
+
+        if self._can_update_via_derived_rights(
+            class_id,
+            context,
+            visited=next_visited,
+        ):
+            return True
+
+        return self._can_update_via_subclass_rights(
+            class_id,
+            context,
+            visited=next_visited,
+        )
+
+    def _can_update_via_derived_rights(
+        self,
+        class_id: str,
+        context: RightsEvaluationContext,
+        visited: tuple[str, ...],
+    ) -> bool:
+        """
+        Check whether update rights may be inherited from related objects.
+        """
+
+        derived = self._resolve_derived_rights(
+            class_id,
+            context,
+        )
+
+        for related_object in derived.remote_objects:
+            current = self.relation_lookup.current_object(
+                related_object,
+            )
+
+            if current is None:
+                continue
+
+            related_values = {}
+
+            for key, value in current.identity.attributes.items():
+                related_values[key] = value
+
+            for key, value in current.values.items():
+                related_values[key] = value
+
+            related_context = RightsEvaluationContext(
+                dataowner_oid=context.dataowner_oid,
+                provider_oid=context.provider_oid,
+                operation=context.operation,
+                old_values=related_values,
+                new_values={},
+                context_values=context.context_values,
+            )
+
+            if self._can_update(
+                related_object.class_id,
+                related_context,
+                visited=visited,
+            ):
+                return True
+
+        return False
+
+    def _can_update_via_subclass_rights(
+        self,
+        class_id: str,
+        context: RightsEvaluationContext,
+        visited: tuple[str, ...] = (),
+    ) -> bool:
+        """
+        Check whether update rights may be inherited from subclasses.
+
+        A parent class may opt into subclass-based rights evaluation via
+        `rights_from_subclass`.
+        """
+
+        subclasses = self.subclass_rights.try_subclasses(
+            class_id,
+        )
+
+        if not subclasses:
+            return False
+
+        return any(
+            self._can_update(
+                subclass_id,
+                context,
+                visited=visited,
+            )
+            for subclass_id in subclasses
+        )
+
     def _condition_context(
         self,
         context: RightsEvaluationContext,
@@ -471,4 +575,58 @@ class RightsEvaluator:
         return self.provider.has_privilege(
             context.dataowner_oid,
             ALL_PRIVILEGES,
+        )
+
+    def _resolve_derived_rights(
+        self,
+        class_id: str,
+        context: RightsEvaluationContext,
+    ) -> CanonicalDerivedRights:
+        definitions = self.derived_rights.try_derived_rights(
+            class_id,
+        )
+
+        if not definitions:
+            return CanonicalDerivedRights()
+
+        # For UPDATE/DELETE, resolve relationships against existing values.
+        # For INSERT, use the submitted values. Do not let an updated foreign
+        # key authorize the update through its new target.
+        local_values = (
+            context.new_values
+            if context.operation == ChangeOperation.INSERT
+            else context.old_values
+        )
+        local_object = CanonicalObjectIdentity(
+            class_id=class_id,
+            attributes={
+                key: value
+                for key, value in local_values.items()
+                if value is not None
+            },
+        )
+
+        remote_objects: list[CanonicalObjectIdentity] = []
+
+        for relation in definitions:
+            try:
+                value = local_object.attributes[relation.local_attribute]
+            except KeyError:
+                continue
+
+            remote_objects.extend(
+                self.relation_lookup.canonical_objects(
+                    local_class_id=class_id,
+                    related_class_id=relation.class_id,
+                    local_attribute=relation.local_attribute,
+                    related_attribute=relation.remote_attribute,
+                    value=value,
+                )
+            )
+
+        return CanonicalDerivedRights(
+            local_objects=(local_object,),
+            remote_objects=tuple(
+                remote_objects,
+            ),
         )

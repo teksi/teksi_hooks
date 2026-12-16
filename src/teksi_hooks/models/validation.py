@@ -186,13 +186,8 @@ class Change:
             )
             for attribute_name in attribute_names
             if not values_equal(
-                attribute_name=attribute_name,
-                old_value=self.old_values.get(
-                    attribute_name,
-                ),
-                new_value=self.new_values.get(
-                    attribute_name,
-                ),
+                self.old_values.get(attribute_name),
+                self.new_values.get(attribute_name),
             )
         )
 
